@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily Dashboard</title>
+<meta name="claude:search" content="A mobile dashboard shell with an orange LED-style countdown, a next-event card and today’s task checklist. It contains no data; the user imports a JSON file once and it is kept on the device.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0706">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dashboard">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b0706; --panel:#140d0b; --line:#2a1a14; --led:#ff7a2f; --led-dim:#a8501f;
+  --text:#f1e6df; --muted:#9a8579;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:520px;margin-inline:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:16px}
+.section{border-top:1px solid var(--line);padding:16px 2px 8px;margin-top:4px}
+.label{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.target{font-size:12px;color:var(--led-dim);margin-top:10px;text-align:center;letter-spacing:.08em}
+.clock{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;text-align:center}
+.unit .num{font-family:Orbitron,"Courier New",monospace;font-weight:700;font-size:clamp(28px,10vw,48px);color:var(--led);text-shadow:0 0 12px rgba(255,122,47,.55)}
+.unit .cap{font-family:Orbitron,"Courier New",monospace;font-size:10px;letter-spacing:.12em;color:var(--led-dim)}
+.event{background:#0f0907;border:1px solid var(--line);border-radius:10px;padding:14px}
+.event .when{color:var(--led);font-family:Orbitron,"Courier New",monospace;font-size:13px}
+.event .title{font-size:18px;font-weight:600;margin:6px 0 2px}
+.event .where{color:var(--muted);font-size:14px}
+.event .in{margin-top:8px;font-size:13px;color:var(--led-dim)}
+.task{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#0f0907;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:8px;cursor:pointer}
+.task span{font-size:16px}
+.task.done span{text-decoration:line-through;color:var(--muted)}
+.box{width:24px;height:24px;border:2px solid var(--led-dim);border-radius:6px;flex:none;display:grid;place-items:center;color:var(--bg);font-weight:700}
+.task.done .box{background:var(--led);border-color:var(--led)}
+.empty{color:var(--muted);font-size:14px;padding:6px 2px}
+.btns{display:flex;gap:10px;margin-top:8px}
+button{flex:1;background:transparent;color:var(--led);border:1px solid var(--led-dim);border-radius:10px;padding:12px;font-size:14px}
+button:active{background:var(--line)}
+.msg{font-size:13px;color:var(--muted);margin:10px 2px 0;min-height:18px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+
+<section class="card hidden" id="welcome">
+  <p class="label">Welcome</p>
+  <div class="empty">No data on this device yet. Import your data.json file once; it is saved on this phone only.</div>
+</section>
+
+<div id="app" class="hidden">
+  <section class="card">
+    <p class="label" id="cdName">Countdown</p>
+    <div class="clock">
+      <div class="unit"><div class="num" id="d">00</div><div class="cap">DAYS</div></div>
+      <div class="unit"><div class="num" id="h">00</div><div class="cap">HOURS</div></div>
+      <div class="unit"><div class="num" id="m">00</div><div class="cap">MINS</div></div>
+      <div class="unit"><div class="num" id="s">00</div><div class="cap">SECS</div></div>
+    </div>
+    <div class="target" id="cdTarget"></div>
+  </section>
+
+  <section class="section">
+    <p class="label">Schedule · Next up</p>
+    <div class="event" id="event"></div>
+  </section>
+
+  <section class="section">
+    <p class="label">Topics for today · 30 min each</p>
+    <div id="tasks"></div>
+  </section>
+</div>
+
+<section class="section">
+  <div class="btns">
+    <button id="importBtn">Import data</button>
+    <button id="exportBtn" class="hidden">Export backup</button>
+  </div>
+  <input type="file" id="file" accept=".json,application/json" class="hidden">
+  <div class="msg" id="msg"></div>
+</section>
+
+<script>
+var DATA = null, target = null, timer = null, doneState = {};
+function $(id){ return document.getElementById(id); }
+function pad(n){ return String(n).padStart(2,"0"); }
+function dayKey(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+function atOffset(off, hhmm){
+  var d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+off);
+  if (hhmm){ var p = hhmm.split(":"); d.setHours(+p[0], +p[1]); }
+  return d;
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+function say(t){ $("msg").textContent = t; }
+
+/* ---------- storage (IndexedDB, with in-memory fallback) ---------- */
+var mem = {};
+function idb(){ return new Promise(function(res,rej){
+  var r = indexedDB.open("dash",1);
+  r.onupgradeneeded = function(){ r.result.createObjectStore("kv"); };
+  r.onsuccess = function(){ res(r.result); };
+  r.onerror = function(){ rej(r.error); };
+}); }
+function idbGet(k){ return idb().then(function(db){ return new Promise(function(res,rej){
+  var q = db.transaction("kv").objectStore("kv").get(k);
+  q.onsuccess = function(){ res(q.result); }; q.onerror = function(){ rej(q.error); };
+}); }).catch(function(){ return mem[k]; }); }
+function idbSet(k,v){ mem[k] = v; return idb().then(function(db){ return new Promise(function(res,rej){
+  var tx = db.transaction("kv","readwrite"); tx.objectStore("kv").put(v,k);
+  tx.oncomplete = res; tx.onerror = function(){ rej(tx.error); };
+}); }); }
+
+/* ---------- data ---------- */
+function valid(d){
+  return d && d.countdown && d.countdown.date && !isNaN(new Date(d.countdown.date)) &&
+    Array.isArray(d.weekday) && d.days && typeof d.days === "object";
+}
+function apply(d){
+  DATA = d;
+  DATA.events = [];
+  for (var off = 0; off < 21; off++){
+    var dow = atOffset(off).getDay();
+    if (dow >= 1 && dow <= 5){
+      DATA.weekday.forEach(function(w){ DATA.events.push({ title:w.title, dayOffset:off, time:w.time, place:w.place||"" }); });
+    }
+  }
+  target = new Date(d.countdown.date);
+  $("cdName").textContent = d.countdown.name || "Countdown";
+  $("cdTarget").textContent = target.toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric"});
+  try { doneState = JSON.parse(localStorage.getItem("done:"+dayKey(new Date())) || "{}"); } catch(e){ doneState = {}; }
+  $("welcome").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("exportBtn").classList.remove("hidden");
+  renderTasks(); tick();
+  if (!timer) timer = setInterval(tick, 1000);
+}
+
+/* ---------- countdown & next event ---------- */
+function tick(){
+  if (!target) return;
+  var secs = Math.floor(Math.max(0, target - new Date())/1000);
+  $("d").textContent = pad(Math.floor(secs/86400));
+  $("h").textContent = pad(Math.floor(secs%86400/3600));
+  $("m").textContent = pad(Math.floor(secs%3600/60));
+  $("s").textContent = pad(secs%60);
+  renderNext();
+}
+function renderNext(){
+  var now = new Date(), next = null;
+  DATA.events.map(function(e){ return { e:e, start:atOffset(e.dayOffset, e.time) }; })
+    .sort(function(a,b){ return a.start-b.start; })
+    .some(function(x){ if (x.start > now){ next = x; return true; } });
+  var el = $("event");
+  if (!next){ el.innerHTML = '<div class="empty">No upcoming events.</div>'; return; }
+  var mins = Math.round((next.start-now)/60000);
+  var inTxt = mins < 60 ? "in "+mins+" min" : mins < 1440 ? "in "+Math.floor(mins/60)+"h "+(mins%60)+"m" : "in "+Math.floor(mins/1440)+" day(s)";
+  var isToday = dayKey(next.start) === dayKey(now);
+  el.innerHTML = '<div class="when">'+(isToday?"TODAY":next.start.toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"}).toUpperCase())+" · "+next.start.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+'</div>'
+    + '<div class="title">'+esc(next.e.title)+'</div>'
+    + (next.e.place ? '<div class="where">'+esc(next.e.place)+'</div>' : '')
+    + '<div class="in">'+inTxt+'</div>';
+}
+
+/* ---------- tasks ---------- */
+function renderTasks(){
+  var k = dayKey(new Date()), box = $("tasks");
+  var today = (DATA.days[k] || []).map(function(x,i){ return { id:k+"-"+i, text:x }; });
+  if (!today.length){ box.innerHTML = '<div class="empty">Nothing for today.</div>'; return; }
+  box.innerHTML = "";
+  today.forEach(function(t){
+    var row = document.createElement("div");
+    row.className = "task" + (doneState[t.id] ? " done" : "");
+    row.innerHTML = "<span>"+esc(t.text)+'</span><div class="box">'+(doneState[t.id]?"✓":"")+"</div>";
+    row.onclick = function(){
+      doneState[t.id] = !doneState[t.id];
+      try { localStorage.setItem("done:"+k, JSON.stringify(doneState)); } catch(e){}
+      renderTasks();
+    };
+    box.appendChild(row);
+  });
+}
+
+/* ---------- import / export ---------- */
+$("importBtn").onclick = function(){ $("file").click(); };
+$("file").onchange = function(){
+  var f = this.files[0]; if (!f) return;
+  f.text().then(function(txt){
+    var d = JSON.parse(txt);
+    if (!valid(d)) throw new Error("bad shape");
+    return idbSet("data", d).catch(function(){ say("Loaded, but couldn’t save on this device."); }).then(function(){ apply(d); say("Data imported and saved on this device."); });
+  }).catch(function(){ say("That file isn’t a valid data.json."); });
+  this.value = "";
+};
+$("exportBtn").onclick = function(){
+  var raw = { countdown: DATA.countdown, weekday: DATA.weekday, days: DATA.days };
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(raw,null,2)],{type:"application/json"}));
+  a.download = "data.json"; a.click();
+};
+
+/* ---------- start ---------- */
+if ("serviceWorker" in navigator) { window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").catch(function(){}); }); }
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
+idbGet("data").then(function(d){
+  if (valid(d)) apply(d); else $("welcome").classList.remove("hidden");
+});
+</script>
+</body>
+</html>
