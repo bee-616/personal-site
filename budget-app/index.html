@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monthly budget</title>
+<meta name="theme-color" content="#4653c5">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3f4fb;--card:#fff;--ink:#1d2150;--mute:#5d6185;--line:#dcdef0;--save:#0f7a5a;--bad:#b3261e;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#14162b;--card:#1e2140;--ink:#eef0ff;--mute:#a9adcf;--line:#353964;--save:#4fd1a5;--bad:#ff8a80;color-scheme:dark}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:inherit}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1{font-size:1.1rem;margin:0}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:.75rem 0;z-index:2;border-bottom:1px solid var(--line)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:3}
+.title{display:flex;justify-content:space-between;align-items:center}
+#left{font-size:2.4rem;font-weight:800;color:var(--save);line-height:1.1}
+#left.bad{color:var(--bad)}
+.sub,label{color:var(--mute);font-size:.9rem}
+#bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line);margin-top:.5rem}
+.row{background:var(--card);border-radius:12px;padding:.75rem;margin-top:.6rem;border-left:6px solid}
+.top,.bot,form,#undo,.btns{display:flex;gap:.5rem;align-items:center}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.35rem .5rem;min-width:0}
+.name{flex:1;font-weight:600;border-color:transparent}
+.amt{width:6.5rem;text-align:right;font-weight:600}
+input[type=range]{width:100%;padding:0;border:0;margin:.7rem 0;height:28px}
+.bot{justify-content:space-between}
+button{cursor:pointer}
+#gear{width:2.25rem;height:2.25rem;padding:0;font-size:1.25rem;line-height:1;border-radius:50%}
+form{flex-wrap:wrap}
+form input{flex:1 1 8rem}
+#undo{justify-content:space-between;margin-top:.6rem}
+#settings{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.75rem 1rem 1rem;margin-top:.6rem}
+#settings h2{font-size:1rem;margin:1rem 0 .25rem}
+#settings h2:first-child{margin-top:0}
+#settings label{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-top:.5rem}
+#settings p{margin:.25rem 0 .5rem}
+.btns{flex-wrap:wrap}
+#days{width:4rem;text-align:right}
+#inc{width:8rem;text-align:right}
+#msg{font-weight:600;color:var(--save)}
+#msg.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="title"><h1>Monthly budget</h1><button type="button" id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings">&#9881;&#xFE0E;</button></div>
+<div id="left"></div>
+<div class="sub" id="note" aria-live="polite"></div>
+<div id="bar" aria-hidden="true"></div>
+</header>
+<section id="settings" hidden>
+<h2>Settings</h2>
+<label>Monthly income (₹, fixed)<input id="inc" type="number" min="0"></label>
+<label>Days a month for daily costs<input id="days" type="number" min="1" max="31"></label>
+<h2>Add a category</h2>
+<form id="add">
+<input id="nn" placeholder="New category" required aria-label="Category name">
+<input id="na" type="number" min="0" placeholder="₹ amount" required aria-label="Amount">
+<select id="nt" aria-label="How often"><option value="m">per month</option><option value="d">per day</option></select>
+<button>Add category</button>
+</form>
+<h2>Your data</h2>
+<p class="sub">Saved only in this browser. Import a data.json file to load your own budget, or export a backup.</p>
+<div class="btns">
+<button type="button" id="imp">Import data.json</button>
+<button type="button" id="exp">Export backup</button>
+<button type="button" id="reset">Reset to default</button>
+</div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<p id="msg" aria-live="polite"></p>
+</section>
+<div id="list"></div>
+<div id="undo" hidden><span></span><button type="button">Undo</button></div>
+</main>
+<script>
+const COL=['#4653c5','#e0921b','#c2417a','#1493a8','#8a4fc7','#c9553d','#6b7a2a','#64748b'];
+const DEFAULT={income:25000,days:30,cats:[['Rent',6000,'m'],['Food',150,'d'],['Transport',50,'d'],['Shopping',2000,'m'],['Phone & utilities',1000,'m'],['Other',1500,'m']].map(([n,a,t])=>({n,a,t}))};
+const $=id=>document.getElementById(id),rs=v=>'₹'+Math.round(v).toLocaleString('en-IN');
+const num=v=>Math.max(0,Number(v)||0);
+const el=(tag,props,...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+function norm(d){
+  if(!d||typeof d!=='object'||!Array.isArray(d.cats))throw new Error('no categories');
+  const income=Number(d.income);if(!(income>=0))throw new Error('no income');
+  const cats=d.cats.map((c,i)=>{
+    if(!c||typeof c.n!=='string'||!(Number(c.a)>=0)||!['m','d'].includes(c.t))throw new Error('bad category '+(i+1));
+    return{n:c.n.slice(0,40),a:Number(c.a),t:c.t,c:COL[i%COL.length]}});
+  return{income,days:Math.min(31,Math.max(1,Number(d.days)||30)),cats};
+}
+/* IndexedDB: private data stays on this device */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('budget',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const kvGet=async k=>{const d=await idb();return new Promise((res,rej)=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
+const kvSet=async(k,v)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})};
+let S=norm(DEFAULT),gone,ready=false,tm;
+const save=()=>{clearTimeout(tm);tm=setTimeout(()=>kvSet('data',S).catch(()=>{}),300)};
+const month=c=>c.t==='d'?c.a*S.days:c.a;
+const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+function update(){
+  const INCOME=S.income,spent=S.cats.reduce((s,c)=>s+month(c),0),left=INCOME-spent;
+  $('left').textContent=left<0?rs(-left)+' over':rs(left)+' saved';
+  $('left').className=left<0?'bad':'';
+  $('note').textContent='Spending '+rs(spent)+' of '+rs(INCOME)+(left<0?'. Lower a slider to fix it.':' ('+(INCOME?Math.round(left/INCOME*100):0)+'% saved)');
+  const total=Math.max(spent,INCOME)||1;
+  const seg=(w,bg)=>{const d=el('div');d.style.cssText=`width:${w/total*100}%;background:${bg}`;return d};
+  $('bar').replaceChildren(...S.cats.map(c=>seg(month(c),c.c)),seg(Math.max(left,0),'var(--save)'));
+  if(ready)save();
+}
+function render(){
+  $('days').value=S.days;$('inc').value=S.income;
+  $('list').replaceChildren(...S.cats.map((c,i)=>{
+    const name=el('input',{className:'name',value:c.n,ariaLabel:'Category name'});
+    const amt=el('input',{className:'amt',type:'number',min:0,value:c.a,ariaLabel:c.n+' amount in rupees'});
+    const range=el('input',{type:'range',min:0,ariaLabel:c.n+' slider'});
+    range.max=Math.max(c.t==='d'?1000:30000,c.a);range.step=c.t==='d'?10:500;range.value=c.a;range.style.accentColor=c.c;
+    const type=el('select',{ariaLabel:'How often'},new Option('per month','m'),new Option('per day','d'));type.value=c.t;
+    const info=el('span',{className:'sub'}),show=()=>info.textContent=c.t==='d'?'= '+rs(month(c))+' a month':'';
+    const del=el('button',{type:'button',textContent:'Delete'});
+    name.oninput=()=>{c.n=name.value;update()};
+    range.oninput=()=>{c.a=+range.value;amt.value=c.a;show();update()};
+    amt.oninput=()=>{c.a=num(amt.value);range.max=Math.max(+range.max,c.a);range.value=c.a;show();update()};
+    type.onchange=()=>{c.a=Math.round(type.value==='d'?c.a/S.days:c.a*S.days);c.t=type.value;render()};
+    del.onclick=()=>{gone=[c,i];S.cats.splice(i,1);$('undo').hidden=false;$('undo').firstChild.textContent='Deleted '+c.n;render()};
+    show();
+    const row=el('div',{className:'row'},el('div',{className:'top'},name,'₹',amt),range,el('div',{className:'bot'},type,info,del));
+    row.style.borderLeftColor=c.c;return row;
+  }));
+  update();
+}
+$('inc').oninput=e=>{S.income=num(e.target.value);update()};
+$('days').onchange=e=>{S.days=Math.min(31,Math.max(1,num(e.target.value)));render()};
+const toggle=open=>{$('settings').hidden=!open;$('gear').setAttribute('aria-expanded',String(open))};
+$('gear').onclick=()=>toggle($('settings').hidden);
+$('undo').lastChild.onclick=()=>{S.cats.splice(gone[1],0,gone[0]);$('undo').hidden=true;render()};
+$('add').onsubmit=e=>{e.preventDefault();S.cats.push({n:$('nn').value,a:num($('na').value),t:$('nt').value,c:COL[S.cats.length%COL.length]});e.target.reset();render();toggle(false);$('list').lastChild.scrollIntoView({behavior:'smooth',block:'center'})};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{S=norm(JSON.parse(await f.text()));$('undo').hidden=true;render();msg('Imported '+S.cats.length+' categories. Saved on this device.')}
+  catch(err){msg('That file is not a valid budget data.json ('+err.message+'). Nothing was changed.',true)}
+};
+$('exp').onclick=()=>{
+  const out={income:S.income,days:S.days,cats:S.cats.map(({n,a,t})=>({n,a,t}))};
+  const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'})),download:'data.json'});
+  a.click();URL.revokeObjectURL(a.href);msg('Backup downloaded as data.json.');
+};
+let armed;
+$('reset').onclick=e=>{const b=e.target;if(!armed){armed=1;b.textContent='Tap again to reset';return}
+  armed=0;b.textContent='Reset to default';S=norm(DEFAULT);$('undo').hidden=true;render();msg('Back to the default budget.')};
+(async()=>{
+  try{const d=await kvGet('data');if(d)S=norm(d)}catch(e){}
+  render();ready=true;
+})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
