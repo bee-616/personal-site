@@ -207,7 +207,11 @@ function valid(d){
   return d && d.countdown && d.countdown.date && !isNaN(new Date(d.countdown.date)) &&
     Array.isArray(d.timetable) && d.timetable.length &&
     d.timetable.every(function(i){ return i && i.title && validT(i.start) && validT(i.end); }) &&
-    d.days && typeof d.days === "object";
+    d.days && typeof d.days === "object" &&
+    Object.keys(d.days).every(function(k){
+      var t = d.days[k] && d.days[k].timetable;
+      return !t || (Array.isArray(t) && t.length && t.every(function(i){ return i && i.title && validT(i.start) && validT(i.end); }));
+    });
 }
 function mk(k, item, i){
   var p = k.split("-"), info = DATA.days[k] || {}, ok = true;
@@ -221,7 +225,8 @@ function mk(k, item, i){
 function apply(d){
   DATA = d; BLOCKS = [];
   Object.keys(d.days).sort().forEach(function(k){
-    d.timetable.forEach(function(it,i){ BLOCKS.push(mk(k,it,i)); });
+    var tt = (d.days[k] && d.days[k].timetable) || d.timetable;
+    tt.forEach(function(it,i){ BLOCKS.push(mk(k,it,i)); });
   });
   BLOCKS.sort(function(a,b){ return a.start-b.start; });
   target = new Date(d.countdown.date);
